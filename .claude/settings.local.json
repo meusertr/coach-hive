@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(npm install *)",
+      "PowerShell(npm run *)",
+      "PowerShell(Invoke-WebRequest -Uri \"http://localhost:3000/play\" -UseBasicParsing | Select-Object -ExpandProperty StatusCode)",
+      "PowerShell(npx tsc --noEmit)",
+      "PowerShell(npx eslint src/app/play/page.tsx)",
+      "PowerShell(npx tsc --noEmit; npx eslint src/app/play/page.tsx src/app/page.tsx)",
+      "PowerShell(git init *)",
+      "PowerShell(winget install *)"
+    ]
+  }
+}
