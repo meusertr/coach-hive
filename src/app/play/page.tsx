@@ -58,6 +58,20 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+const MAX_ANSWER_LENGTH = 15;
+
+function normalizeAnswer(raw: string): string {
+  const trimmed = raw.trim();
+  const firstWord = trimmed.split(/\s+/)[0] ?? trimmed;
+  return firstWord.length > MAX_ANSWER_LENGTH ? firstWord.slice(0, MAX_ANSWER_LENGTH) : firstWord;
+}
+
+function limitToTwoSentences(text: string | null): string {
+  if (!text) return "";
+  const sentences = text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.slice(0, 2).join(" ");
+}
+
 function buildFillers(answerLetters: string[], count: number): string[] {
   const answerSet = new Set(answerLetters);
   const pool = shuffle(TR_ALPHABET.filter((l) => !answerSet.has(l)));
@@ -129,13 +143,14 @@ export default function PlayPage() {
 
   function handleRoundEnd(pointsEarned: number) {
     setScore((s) => s + pointsEarned);
-    setTimeout(() => {
-      setCurrentIndex((i) => {
-        const next = i + 1;
-        if (next >= questions.length) setFinishedAt(Date.now());
-        return next;
-      });
-    }, 1200);
+  }
+
+  function handleNextQuestion() {
+    setCurrentIndex((i) => {
+      const next = i + 1;
+      if (next >= questions.length) setFinishedAt(Date.now());
+      return next;
+    });
   }
 
   const elapsedSeconds = finishedAt ? Math.round((finishedAt - startedAt) / 1000) : 0;
@@ -463,6 +478,7 @@ export default function PlayPage() {
           score={score}
           onHintUsed={handleHintUsed}
           onRoundEnd={handleRoundEnd}
+          onNext={handleNextQuestion}
         />
       </div>
     </div>
@@ -474,11 +490,14 @@ interface RoundPanelProps {
   score: number;
   onHintUsed: () => void;
   onRoundEnd: (pointsEarned: number) => void;
+  onNext: () => void;
 }
 
-function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps) {
+type Phase = "active" | "correct" | "wrong" | "timeout";
+
+function RoundPanel({ question, score, onHintUsed, onRoundEnd, onNext }: RoundPanelProps) {
   const [round] = useState(() => {
-    const letters = Array.from(question.cevap.toLocaleUpperCase("tr-TR").replace(/\s+/g, ""));
+    const letters = Array.from(normalizeAnswer(question.cevap).toLocaleUpperCase("tr-TR"));
     const fillers = buildFillers(letters, FILLER_COUNT);
     const tiles: Tile[] = [...letters, ...fillers].map((letter, id) => ({ id, letter }));
     return { answerLetters: letters, tiles, tileOrder: shuffle(tiles.map((t) => t.id)) };
@@ -489,8 +508,7 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
   const [hintTileId, setHintTileId] = useState<number | null>(null);
   const [hintsUsed, setHintsUsed] = useState(0);
   const [timeLeft, setTimeLeft] = useState(TOTAL_TIME);
-  const [phase, setPhase] = useState<"active" | "correct" | "timeout">("active");
-  const [wrongFlash, setWrongFlash] = useState(false);
+  const [phase, setPhase] = useState<Phase>("active");
 
   // Countdown timer for the active round.
   useEffect(() => {
@@ -504,16 +522,16 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
   // Time's up -> finalize the round as unanswered.
   useEffect(() => {
     if (phase === "active" && timeLeft === 0) {
-      finalize(false);
+      finalize("timeout");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft]);
 
   const isFull = selected.length === answerLetters.length;
 
-  function finalize(isCorrect: boolean) {
-    const pointsEarned = isCorrect ? question.puan ?? DIFFICULTY_POINTS[question.zorluk] ?? 0 : 0;
-    setPhase(isCorrect ? "correct" : "timeout");
+  function finalize(result: "correct" | "wrong" | "timeout") {
+    const pointsEarned = result === "correct" ? question.puan ?? DIFFICULTY_POINTS[question.zorluk] ?? 0 : 0;
+    setPhase(result);
     onRoundEnd(pointsEarned);
   }
 
@@ -532,13 +550,11 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
   function handleBack() {
     if (phase !== "active") return;
     setSelected((prev) => prev.slice(0, -1));
-    setWrongFlash(false);
   }
 
   function handleClear() {
     if (phase !== "active") return;
     setSelected([]);
-    setWrongFlash(false);
   }
 
   function handleHint() {
@@ -554,15 +570,7 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
   function handleConfirm() {
     if (phase !== "active" || !isFull) return;
     const word = selected.map((id) => tiles.find((t) => t.id === id)?.letter ?? "").join("");
-    if (word === answerLetters.join("")) {
-      finalize(true);
-    } else {
-      setWrongFlash(true);
-      setTimeout(() => {
-        setSelected([]);
-        setWrongFlash(false);
-      }, 900);
-    }
+    finalize(word === answerLetters.join("") ? "correct" : "wrong");
   }
 
   const timerUrgent = timeLeft <= 10;
@@ -577,6 +585,18 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
     cursor += size;
   }
   const pointsLabel = question.puan ?? DIFFICULTY_POINTS[question.zorluk] ?? 0;
+
+  if (phase !== "active") {
+    return (
+      <ResultCard
+        phase={phase}
+        answer={answerLetters.join("")}
+        explanation={limitToTwoSentences(question.aciklama)}
+        pointsEarned={pointsLabel}
+        onNext={onNext}
+      />
+    );
+  }
 
   return (
     <>
@@ -650,7 +670,7 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
                   color: "#F8F9FA",
                   borderWidth: 2,
                   borderStyle: "solid",
-                  borderColor: wrongFlash ? "#E74C3C" : phase === "correct" ? "#2ECC71" : "#D4AF37",
+                  borderColor: "#D4AF37",
                   backgroundColor: letter ? "rgba(212,175,55,0.12)" : "transparent",
                 }}
               >
@@ -668,13 +688,6 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
             Puan
           </span>
         </div>
-      </div>
-
-      {/* Sonuç mesajı */}
-      <div className="mb-3 h-5 text-center text-sm font-bold">
-        {phase === "correct" && <span style={{ color: "#2ECC71" }}>🎉 Doğru cevap!</span>}
-        {phase === "timeout" && <span style={{ color: "#E74C3C" }}>⏱️ Süre doldu</span>}
-        {phase === "active" && wrongFlash && <span style={{ color: "#E74C3C" }}>❌ Tekrar dene</span>}
       </div>
 
       {/* 4. Hexagon grid */}
@@ -802,5 +815,72 @@ function RoundPanel({ question, score, onHintUsed, onRoundEnd }: RoundPanelProps
         </button>
       </div>
     </>
+  );
+}
+
+interface ResultCardProps {
+  phase: Exclude<Phase, "active">;
+  answer: string;
+  explanation: string;
+  pointsEarned: number;
+  onNext: () => void;
+}
+
+function ResultCard({ phase, answer, explanation, pointsEarned, onNext }: ResultCardProps) {
+  const isCorrect = phase === "correct";
+  const accent = isCorrect ? "#2ECC71" : "#E74C3C";
+  const icon = isCorrect ? "✅" : phase === "timeout" ? "⏰" : "❌";
+
+  return (
+    <div
+      className="flex flex-col items-center rounded-2xl px-6 py-10 text-center"
+      style={{ backgroundColor: CARD_BG, border: `1px solid ${accent}55` }}
+    >
+      <div
+        className="mb-5 flex h-20 w-20 items-center justify-center rounded-full text-5xl"
+        style={{
+          backgroundColor: `${accent}26`,
+          border: `2px solid ${accent}`,
+          boxShadow: `0 0 24px ${accent}55`,
+        }}
+      >
+        {icon}
+      </div>
+
+      {isCorrect ? (
+        <p className="mb-1 text-lg font-extrabold" style={{ color: accent }}>
+          Doğru! +{pointsEarned} Puan
+        </p>
+      ) : (
+        <p className="mb-1 text-sm font-bold" style={{ color: "#8892A4" }}>
+          Doğru cevap:
+        </p>
+      )}
+
+      <p
+        className="mb-4 text-3xl font-bold tracking-wide"
+        style={{ color: "#D4AF37", fontFamily: "var(--font-space-mono), monospace" }}
+      >
+        {answer}
+      </p>
+
+      {explanation && (
+        <p className="mb-8 max-w-sm text-sm leading-relaxed" style={{ color: "#8892A4" }}>
+          {explanation}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={onNext}
+        className="w-full max-w-xs rounded-full px-8 py-3 text-sm font-bold"
+        style={{
+          backgroundImage: "linear-gradient(135deg, #F0D060 0%, #D4AF37 100%)",
+          color: "#0A1628",
+        }}
+      >
+        Sonraki Soru →
+      </button>
+    </div>
   );
 }
